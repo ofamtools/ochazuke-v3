@@ -1,11 +1,12 @@
 // Package ochazuke is the o-family modal TUI aggregator combining ofam.dev/o-edit
 // (headless Vim modal editor, format-preserving structdoc splicer, and textedit buffer)
-// with ofam.dev/o-tui (immutable values, pure presenters, 10-primitive ViewNode trees,
-// and the stateless 2-pass layout/cell renderer).
+// with ofam.dev/o-tui (terminal key/mouse/CSI-u decoder, immutable values, pure presenters,
+// 10-primitive ViewNode trees, stateless 2-pass layout/cell renderer, diffing Screen, and
+// layer-aware Framebuffer).
 //
 // Consumers can import individual subpackages directly from o-edit and o-tui or use
-// ochazuke as a unified umbrella with ready-made bridges between modal editing,
-// structured document splicing, and declarative ViewNode rendering.
+// ochazuke as a unified umbrella with ready-made bridges from terminal input through
+// modal editing and structured splicing all the way to synchronized ANSI screen flushes.
 package ochazuke
 
 import (
@@ -14,8 +15,11 @@ import (
 	"ofam.dev/o-edit/modal"
 	"ofam.dev/o-edit/structdoc"
 	"ofam.dev/o-edit/textedit"
+	"ofam.dev/o-tui/fb"
+	"ofam.dev/o-tui/key"
 	"ofam.dev/o-tui/presenter"
 	"ofam.dev/o-tui/renderer"
+	"ofam.dev/o-tui/screen"
 	"ofam.dev/o-tui/value"
 	"ofam.dev/o-tui/views"
 )
@@ -38,8 +42,16 @@ type (
 	Outline = structdoc.Outline
 )
 
-// Core declarative TUI type aliases from ofam.dev/o-tui.
+// Core declarative TUI, input, and framebuffer type aliases from ofam.dev/o-tui.
 type (
+	TermKey    = key.Key
+	KeyDecoder = key.Decoder
+
+	Screen      = screen.Screen
+	Palette     = screen.Palette
+	HitZone     = screen.HitZone
+	Framebuffer = fb.Framebuffer
+
 	ViewNode   = views.ViewNode
 	NodeKind   = views.NodeKind
 	Layout     = views.Layout
@@ -77,6 +89,36 @@ func NewBuffer(initial string) *Buffer {
 // NewRenderer returns a stateless 2-pass TUI layout and cell renderer.
 func NewRenderer() Renderer {
 	return renderer.New()
+}
+
+// NewScreen allocates a double-buffered diffing terminal Screen of dimensions w x h.
+func NewScreen(w, h int) *Screen {
+	return screen.NewScreen(w, h)
+}
+
+// NewFramebuffer allocates a layer-aware Framebuffer backed by its own Screen.
+func NewFramebuffer(w, h int) Framebuffer {
+	return fb.New(value.Size{W: w, H: h})
+}
+
+// FramebufferOn wraps an existing Screen in a layer-aware Framebuffer.
+func FramebufferOn(s *Screen) Framebuffer {
+	return fb.On(s)
+}
+
+// DefaultPalette returns the default terminal color palette.
+func DefaultPalette() Palette {
+	return screen.DefaultPalette()
+}
+
+// DecodeKeys decodes a raw terminal read buffer into zero or more TermKey events.
+func DecodeKeys(buf []byte) []TermKey {
+	return key.DecodeKeys(buf)
+}
+
+// ToModalKey converts a decoded terminal TermKey into a modal.Key for Editor.Press.
+func ToModalKey(k TermKey) Key {
+	return Key{Name: k.Name, Rune: k.Rune}
 }
 
 // ParseJSON parses a JSON or JSONL document for format-preserving splice edits.
@@ -143,4 +185,22 @@ func EditorLines(ed *Editor, height, margin int) []string {
 		out = append(out, ed.Line(i))
 	}
 	return out
+}
+
+// RenderToFramebuffer lays out root for fbuf's viewport, paints every layer onto fbuf,
+// updates the hardware cursor specification, and returns the resulting LayoutTree.
+func RenderToFramebuffer(r Renderer, fbuf Framebuffer, root ViewNode, theme Theme, focus NodeID) LayoutTree {
+	sz := fbuf.Size()
+	vp := value.Rect{W: sz.W, H: sz.H}
+	tree := r.Layout(root, vp, theme, focus)
+	grid := r.Paint(tree, vp, theme, focus)
+	fbuf.Blit(vp, grid)
+	for layer := 1; layer < tree.Layers(); layer++ {
+		rect, lgrid := r.PaintLayer(tree, layer, theme, focus)
+		fbuf.BlitLayer(layer, rect, lgrid)
+	}
+	if cur, ok := r.Cursor(tree, focus); ok {
+		fbuf.SetCursor(cur)
+	}
+	return tree
 }

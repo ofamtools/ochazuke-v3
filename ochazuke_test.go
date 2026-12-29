@@ -1,6 +1,7 @@
 package ochazuke_test
 
 import (
+	"bytes"
 	"strings"
 	"testing"
 
@@ -24,7 +25,7 @@ func TestEncapsulation(t *testing.T) {
 	}
 }
 
-func TestStructdocToModalToTUI(t *testing.T) {
+func TestFullTerminalLoopStructdocModalTUIFramebuffer(t *testing.T) {
 	raw := "{\n  \"name\": \"bright\",\n  \"count\": 1\n}\n"
 	ed := ochazuke.NewEditor(raw, ochazuke.EditorOptions{})
 	doc, err := ochazuke.ParseJSON(ed.Text(), false)
@@ -44,13 +45,17 @@ func TestStructdocToModalToTUI(t *testing.T) {
 		t.Fatalf("expected updated count, got %q", ed.Text())
 	}
 
-	// Undo via modal Vim key restores original JSON untouched.
-	ed.Press(ochazuke.Key{Name: "u"})
+	// Decode raw terminal byte 'u' via o-tui/key and undo in modal.Editor.
+	keys := ochazuke.DecodeKeys([]byte("u"))
+	if len(keys) != 1 {
+		t.Fatalf("expected 1 decoded key, got %d", len(keys))
+	}
+	ed.Press(ochazuke.ToModalKey(keys[0]))
 	if ed.Text() != raw {
 		t.Fatalf("undo did not restore original JSON: got %q", ed.Text())
 	}
 
-	// Render visible lines + an input buffer through o-tui renderer.
+	// Render visible lines + input buffer into a real diffing Framebuffer and flush ANSI bytes.
 	lines := ochazuke.EditorLines(ed, 4, 0)
 	if len(lines) < 3 {
 		t.Fatalf("expected >= 3 lines, got %d", len(lines))
@@ -65,10 +70,12 @@ func TestStructdocToModalToTUI(t *testing.T) {
 		},
 	}
 	r := ochazuke.NewRenderer()
-	vp := value.Rect{W: 40, H: 6}
-	tree := r.Layout(node, vp, value.Theme{}, "inp")
-	grid := r.Paint(tree, vp, value.Theme{}, "inp")
-	if grid.W != 40 || grid.H != 6 {
-		t.Fatalf("unexpected grid size %dx%d", grid.W, grid.H)
+	fbuf := ochazuke.NewFramebuffer(40, 6)
+	ochazuke.RenderToFramebuffer(r, fbuf, node, value.Theme{}, "inp")
+
+	var ansi bytes.Buffer
+	n, err := fbuf.Flush(&ansi)
+	if err != nil || n == 0 || !strings.Contains(ansi.String(), "filter") {
+		t.Fatalf("Flush failed: n=%d err=%v out=%q", n, err, ansi.String())
 	}
 }
