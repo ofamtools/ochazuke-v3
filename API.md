@@ -9,8 +9,55 @@ Package ochazuke is the o-family modal TUI aggregator combining ofam.dev/o-edit 
 ### Functions
 - `func ApplySplices(ed *Editor, splices []Splice)` — ApplySplices applies non-overlapping structdoc splices to a modal.Editor as one atomic undoable edit step while preserving untouched text and formatting.
 - `func EditorLines(ed *Editor, height, margin int) []string` — EditorLines settles ed's viewport for height rows and returns the visible lines.
+- `func RunStandalone(ctx context.Context, app App, opts RunOptions) error` — RunStandalone runs app interactively in a standalone terminal (raw mode, alternate screen, CSI-u/Kitty keyboard protocol, bracketed paste, SIGWINCH resize) and cleanly restores ...
+- `func ServeBright(ctx context.Context, app App, in io.Reader, out io.Writer) error` — ServeBright serves app over newline-delimited JSON-RPC (stdio or o-hostkit/rpcpipe) implementing Bright's Wave 4 pure-data extension page contract: - page.spec -> PageSpec - pag...
 
 ### Types
+#### `type ActionRequest`
+ActionRequest is dispatched to App.Do when a binding matches (or via `page.do`).
+```go
+type ActionRequest struct {
+	Action	string		`json:"action"`
+	Args	map[string]any	`json:"args,omitempty"`
+	RowID	string		`json:"rowId,omitempty"`
+	Key	TermKey		`json:"-"`
+}
+```
+
+#### `type ActionResult`
+ActionResult reports the outcome of App.Do or App.HandleKey.
+```go
+type ActionResult struct {
+	Quit	bool	`json:"quit,omitempty"`
+	Dirty	bool	`json:"dirty,omitempty"`
+	Status	string	`json:"status,omitempty"`
+}
+```
+
+#### `type App`
+App is the dual-host Ochazuke application contract.
+```go
+type App interface {
+	Spec() PageSpec
+	Facts() Facts
+	Read(params ReadParams) ReadResult
+	Do(req ActionRequest) ActionResult
+	HandleKey(k TermKey) ActionResult
+}
+```
+
+#### `type Binding`
+Keymap type aliases from ofam.dev/o-tui/keymap.
+```go
+type Binding = keymap.Binding
+```
+
+#### `type BindingOverride`
+Keymap type aliases from ofam.dev/o-tui/keymap.
+```go
+type BindingOverride = keymap.Override
+```
+
 #### `type Buffer`
 Core editing type aliases from ofam.dev/o-edit.
 ```go
@@ -61,6 +108,12 @@ Core editing type aliases from ofam.dev/o-edit.
 type EditorOptions = modal.Options
 ```
 
+#### `type Facts`
+Keymap type aliases from ofam.dev/o-tui/keymap.
+```go
+type Facts = keymap.Facts
+```
+
 #### `type Framebuffer`
 Core declarative TUI, input, and framebuffer type aliases from ofam.dev/o-tui.
 ```go
@@ -69,10 +122,31 @@ type Framebuffer = fb.Framebuffer
 - `func FramebufferOn(s *Screen) Framebuffer` — FramebufferOn wraps an existing Screen in a layer-aware Framebuffer.
 - `func NewFramebuffer(w, h int) Framebuffer` — NewFramebuffer allocates a layer-aware Framebuffer backed by its own Screen.
 
+#### `type GapOptions`
+Keymap type aliases from ofam.dev/o-tui/keymap.
+```go
+type GapOptions = keymap.GapOptions
+```
+
+#### `type GapReport`
+Keymap type aliases from ofam.dev/o-tui/keymap.
+```go
+type GapReport = keymap.GapReport
+```
+- `func AnalyzeGaps(bindings []Binding, opts GapOptions) GapReport` — AnalyzeGaps analyzes keyspace reservations, open keys, encroachments, and prefix occlusions.
+
 #### `type HitZone`
 Core declarative TUI, input, and framebuffer type aliases from ofam.dev/o-tui.
 ```go
 type HitZone = screen.HitZone
+```
+
+#### `type HostSyncMessage`
+HostSyncMessage carries host-side overrides (remapped keys, theme tokens) sent via `host.sync`.
+```go
+type HostSyncMessage struct {
+	Bindings map[string]string `json:"bindings,omitempty"`
+}
 ```
 
 #### `type InputModel`
@@ -108,6 +182,13 @@ Core declarative TUI, input, and framebuffer type aliases from ofam.dev/o-tui.
 type KeyDecoder = key.Decoder
 ```
 
+#### `type KeyResolver`
+Keymap type aliases from ofam.dev/o-tui/keymap.
+```go
+type KeyResolver = keymap.Resolver
+```
+- `func NewResolver(defaults []Binding, overrides []BindingOverride) *KeyResolver` — NewResolver builds a modal keymap resolver from default bindings and overrides.
+
 #### `type Layout`
 Core declarative TUI, input, and framebuffer type aliases from ofam.dev/o-tui.
 ```go
@@ -120,6 +201,12 @@ Core declarative TUI, input, and framebuffer type aliases from ofam.dev/o-tui.
 type LayoutTree = renderer.LayoutTree
 ```
 - `func RenderToFramebuffer(r Renderer, fbuf Framebuffer, root ViewNode, theme Theme, focus NodeID) LayoutTree` — RenderToFramebuffer lays out root for fbuf's viewport, paints every layer onto fbuf, updates the hardware cursor specification, and returns the resulting LayoutTree.
+
+#### `type MinorEncroachment`
+Keymap type aliases from ofam.dev/o-tui/keymap.
+```go
+type MinorEncroachment = keymap.MinorEncroachment
+```
 
 #### `type Mode`
 Core editing type aliases from ofam.dev/o-edit.
@@ -152,6 +239,20 @@ type Outline = structdoc.Outline
 ```
 - `func ParseOutline(text string) *Outline` — ParseOutline parses Markdown headings for format-preserving splice edits.
 
+#### `type PageSpec`
+PageSpec is the static pure-data declaration of an Ochazuke tool/page, shared by both RunStandalone and Wave 4's ServeBright (`page.spec`).
+```go
+type PageSpec struct {
+	ID		string		`json:"id,omitempty"`
+	Title		string		`json:"title"`
+	View		string		`json:"view,omitempty"`
+	Arrange		string		`json:"arrange,omitempty"`
+	Bindings	[]Binding	`json:"bindings,omitempty"`
+	ShellGlobals	[]string	`json:"shellGlobals,omitempty"`
+	Canvases	[]string	`json:"canvases,omitempty"`
+}
+```
+
 #### `type Palette`
 Core declarative TUI, input, and framebuffer type aliases from ofam.dev/o-tui.
 ```go
@@ -165,6 +266,64 @@ Core editing type aliases from ofam.dev/o-edit.
 type Pos = modal.Pos
 ```
 
+#### `type PrefixOcclusion`
+Keymap type aliases from ofam.dev/o-tui/keymap.
+```go
+type PrefixOcclusion = keymap.PrefixOcclusion
+```
+
+#### `type RPCRequest`
+RPCRequest is one JSON-line request in Wave 4's Bright Extension Page protocol.
+```go
+type RPCRequest struct {
+	ID	uint64		`json:"id,omitempty"`
+	Method	string		`json:"method"`
+	Params	json.RawMessage	`json:"params,omitempty"`
+}
+```
+
+#### `type RPCResponse`
+RPCResponse is one JSON-line response emitted by ServeBright.
+```go
+type RPCResponse struct {
+	ID	uint64	`json:"id,omitempty"`
+	Data	any	`json:"data,omitempty"`
+	Error	string	`json:"error,omitempty"`
+}
+```
+
+#### `type ReadParams`
+ReadParams configures optional filtering or windowing on `page.read`.
+```go
+type ReadParams struct {
+	Viewport	Size	`json:"viewport,omitempty"`
+	Offset		int	`json:"offset,omitempty"`
+	Limit		int	`json:"limit,omitempty"`
+	Search		string	`json:"search,omitempty"`
+	Sort		string	`json:"sort,omitempty"`
+}
+```
+
+#### `type ReadResult`
+ReadResult is the pure-data frame snapshot returned by App.Read. When Root is nil, Ochazuke synthesizes a clean default layout from Rows, Status, and Mode.
+```go
+type ReadResult struct {
+	Rows		[]Row			`json:"rows,omitempty"`
+	FocusedID	string			`json:"focusedId,omitempty"`
+	Total		int			`json:"total,omitempty"`
+	Offset		int			`json:"offset,omitempty"`
+	Canvases	map[string]CanvasOps	`json:"canvases,omitempty"`
+	Status		string			`json:"status,omitempty"`
+	Mode		string			`json:"mode,omitempty"`
+	Header		string			`json:"header,omitempty"`
+	Footer		string			`json:"footer,omitempty"`
+	Focus		NodeID			`json:"focus,omitempty"`
+	Root		*ViewNode		`json:"-"`
+	CustomDraw	func(s *Screen)		`json:"-"`
+}
+```
+- `func Drive(app App, size Size, keys ...TermKey) (ReadResult, bool, string)` — Drive runs a deterministic headless session over app (zero PTY) for tests and previews. Returns the final ReadResult, whether the app requested quit, and the flushed ANSI output.
+
 #### `type Rect`
 Core declarative TUI, input, and framebuffer type aliases from ofam.dev/o-tui.
 ```go
@@ -177,6 +336,31 @@ Core declarative TUI, input, and framebuffer type aliases from ofam.dev/o-tui.
 type Renderer = renderer.Renderer
 ```
 - `func NewRenderer() Renderer` — NewRenderer returns a stateless 2-pass TUI layout and cell renderer.
+
+#### `type Row`
+Row is one pure-data item in a list, table, or outline dataset (`page.read`).
+```go
+type Row struct {
+	ID		string		`json:"id"`
+	ParentID	string		`json:"parentId,omitempty"`
+	Kind		string		`json:"kind,omitempty"`
+	Title		string		`json:"title"`
+	Props		map[string]any	`json:"props,omitempty"`
+	Badges		[]string	`json:"badges,omitempty"`
+}
+```
+
+#### `type RunOptions`
+RunOptions configures RunStandalone terminal I/O. Zero values use os.Stdin and os.Stdout.
+```go
+type RunOptions struct {
+	In		*os.File
+	Out		io.Writer
+	AltScreen	*bool
+	Mouse		bool
+	ReadPeriod	time.Duration
+}
+```
 
 #### `type Screen`
 Core declarative TUI, input, and framebuffer type aliases from ofam.dev/o-tui.
